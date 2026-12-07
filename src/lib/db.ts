@@ -519,6 +519,7 @@ export async function fetchSavingsTransactions(filters?: {
 export async function recordDeposit(deposit: {
   member_id: string; amount: number; payment_method: string;
   reference?: string; notes?: string; recorded_by: string; branch_id?: string;
+  transaction_date?: string;
 }) {
   // Get or create account
   let account = await fetchSavingsAccount(deposit.member_id);
@@ -534,6 +535,13 @@ export async function recordDeposit(deposit: {
 
   const newBalance = Number(account.balance) + deposit.amount;
   const txnId = `TXN-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${Math.floor(Math.random() * 9000) + 1000}`;
+  const transactionDate = deposit.transaction_date ?? new Date().toISOString().slice(0, 10);
+  const dateParts = transactionDate.split("-").map(Number);
+  const [year, month, day] = dateParts;
+  const validDate = dateParts.length === 3 && /^\d{4}-\d{2}-\d{2}$/.test(transactionDate)
+    && year >= 1 && year <= 9999 && month >= 1 && month <= 12
+    && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (!validDate) throw new Error("Transaction date must be a valid calendar date");
 
   const { data: txn, error: txnErr } = await supabase.from("savings_transactions").insert({
     transaction_id: txnId,
@@ -547,7 +555,8 @@ export async function recordDeposit(deposit: {
     notes: deposit.notes ?? "",
     recorded_by: deposit.recorded_by,
     branch_id: deposit.branch_id ?? null,
-    savings_month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`,
+    savings_month: `${transactionDate.slice(0, 7)}-01`,
+    created_at: new Date(`${transactionDate}T12:00:00`).toISOString(),
   }).select().single();
   if (txnErr) throw txnErr;
 
@@ -614,7 +623,12 @@ export async function recordBulkSavingsDeposits(payload: {
   }
 
   const now = new Date();
-  const startDate = start_month ? new Date(start_month) : new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthValue = start_month ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const monthMatch = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(monthValue);
+  if (!monthMatch || Number(monthMatch[2]) < 1 || Number(monthMatch[2]) > 12) {
+    throw new Error("Start month must be a valid month");
+  }
+  const startDate = new Date(Number(monthMatch[1]), Number(monthMatch[2]) - 1, 1);
   let currentBalance = Number(account.balance);
   const transactions: any[] = [];
 
@@ -639,6 +653,7 @@ export async function recordBulkSavingsDeposits(payload: {
       recorded_by,
       branch_id: branch_id ?? null,
       savings_month: `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}-01`,
+      created_at: new Date(monthDate.getFullYear(), monthDate.getMonth(), 1, 12).toISOString(),
     }).select().single();
     if (txnErr) throw txnErr;
     transactions.push(txn);
@@ -1191,6 +1206,31 @@ export async function fetchFinanceTransactions(filters?: {
   return { data: data ?? [], count: count ?? 0 };
 }
 
+/** Server-side totals — avoids reading the whole ledger into the browser. */
+export async function fetchFinanceTotals(branchId?: string) {
+  const { data, error } = await supabase
+    .rpc("get_finance_totals", { p_branch_id: branchId ?? null });
+  if (error) throw error;
+  return {
+    totalIncome: Number(data?.[0]?.total_income ?? 0),
+    totalExpenses: Number(data?.[0]?.total_expenses ?? 0),
+  };
+}
+
+/** Monthly income/expense buckets for dashboard charts. */
+export async function fetchFinanceMonthlyTotals(branchId?: string) {
+  const { data, error } = await supabase
+    .rpc("get_finance_monthly_totals", { p_branch_id: branchId ?? null });
+  if (error) throw error;
+  return (data ?? []).map((row: any) => ({
+    month: String(row.month_label ?? ""),
+    income: Number(row.income ?? 0),
+    expenses: Number(row.expenses ?? 0),
+    profit: Number(row.income ?? 0) - Number(row.expenses ?? 0),
+    sortKey: String(row.month_key ?? ""),
+  }));
+}
+
 export async function createFinanceTransaction(txn: {
   type: "income" | "expense"; category: string; description: string;
   amount: number; payment_method: string; reference?: string;
@@ -1343,7 +1383,7 @@ export async function searchStaffForCooperative(query: string) {
 export async function fetchSavingsMonths(memberId: string): Promise<number> {
   const { data: member, error: memberError } = await supabase
     .from("members")
-    .select("savings_months")
+    .select("savings_months, staff_id")
     .eq("id", memberId)
     .maybeSingle();
 
@@ -1351,9 +1391,40 @@ export async function fetchSavingsMonths(memberId: string): Promise<number> {
     return member.savings_months;
   }
 
+  if (!memberError && member?.staff_id) {
+    const { data: staff, error: staffError } = await supabase
+      .from("staff")
+      .select("savings_months")
+      .eq("id", member.staff_id)
+      .maybeSingle();
+    if (staffError) throw staffError;
+    if (typeof staff?.savings_months === "number") return staff.savings_months;
+  }
+
   const { data, error } = await supabase.rpc("count_savings_months", { p_member_id: memberId });
-  if (error) return 0;
-  return (data as number) ?? 0;
+  if (!error) return (data as number) ?? 0;
+
+  const { data: transactions, error: transactionsError } = await supabase
+    .from("savings_transactions")
+    .select("savings_month, created_at")
+    .eq("member_id", memberId)
+    .eq("type", "deposit");
+  if (transactionsError) throw transactionsError;
+
+  const months = new Set(
+    (transactions ?? []).map((transaction) => {
+      if (transaction.savings_month) return transaction.savings_month.slice(0, 7);
+      const parts = new Intl.DateTimeFormat("en", {
+        year: "numeric",
+        month: "2-digit",
+        timeZone: "Africa/Lagos",
+      }).formatToParts(new Date(transaction.created_at));
+      const year = parts.find((part) => part.type === "year")?.value;
+      const month = parts.find((part) => part.type === "month")?.value;
+      return `${year}-${month}`;
+    })
+  );
+  return months.size;
 }
 
 export async function fetchStaff(filters?: {
@@ -1493,11 +1564,18 @@ export async function provisionStaffAuthUser(payload: {
 }
 
 export async function updateStaff(id: string, updates: Record<string, unknown>) {
+  // <select value=""> (the "Select Branch" placeholder) sends an empty string.
+  // PostgreSQL uuid columns reject "", so normalize those to null.
+  const clean: Record<string, unknown> = { ...updates };
+  for (const key of ["branch_id", "profile_id"]) {
+    if (clean[key] === "") clean[key] = null;
+  }
+
   const { data, error } = await supabase
-    .from("staff").update({ ...updates, updated_at: new Date().toISOString() })
+    .from("staff").update({ ...clean, updated_at: new Date().toISOString() })
     .eq("id", id).select().single();
   if (error) throw error;
-  await logAudit("update", "staff", id, updates);
+  await logAudit("update", "staff", id, clean);
 
   // Keep the linked profile in sync so changes (phone, email, name, branch)
   // reflect immediately on the staff member's own dashboard.

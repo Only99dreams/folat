@@ -21,7 +21,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { fetchFinanceTransactions, fetchFundRequests, getTotalAvailableFunds, fetchLoanApplications, fetchDashboardStats } from "../lib/db";
+import { fetchFinanceTransactions, fetchFundRequests, getTotalAvailableFunds, fetchLoanApplications, fetchDashboardStats, fetchFinanceTotals, fetchFinanceMonthlyTotals } from "../lib/db";
 import { useAuth } from "../auth/useAuth";
 import { supabase } from "../lib/supabase";
 import ExportMenu from "./ExportMenu";
@@ -133,15 +133,14 @@ export default function FinanceDashboardPage() {
       setLoading(true);
       try {
         const isFinanceUser = user && ["finance_officer", "super_admin", "auditor"].includes(user.role);
-        const incomePageSize = isFinanceUser ? 10000 : 1000;
-        const expensePageSize = isFinanceUser ? 10000 : 1000;
         const recentPageSize = isFinanceUser ? 20 : 5;
 
         const financeFilters = branchFilterId ? { branch_id: branchFilterId } : {};
 
-        const [incRes, expRes, txnRes, frRes, fundsRes, pendingLoansRes, approvedLoansRes, statsRes] = await Promise.all([
-          fetchFinanceTransactions({ type: "income", pageSize: incomePageSize, ...financeFilters }),
-          fetchFinanceTransactions({ type: "expense", pageSize: expensePageSize, ...financeFilters }),
+        // Totals and chart buckets are aggregated in Postgres — no 10k-row reads.
+        const [totalsRes, monthlyRes, txnRes, frRes, fundsRes, pendingLoansRes, approvedLoansRes, statsRes] = await Promise.all([
+          fetchFinanceTotals(branchFilterId || undefined),
+          fetchFinanceMonthlyTotals(branchFilterId || undefined),
           fetchFinanceTransactions({ pageSize: recentPageSize, ...financeFilters }),
           fetchFundRequests({ status: "pending", ...financeFilters }),
           getTotalAvailableFunds(),
@@ -150,10 +149,8 @@ export default function FinanceDashboardPage() {
           fetchDashboardStats(undefined, user ? { id: user.id, role: user.role, branch: user.branch } : undefined),
         ]);
 
-        const incTotal = incRes.data.reduce((s: number, t: any) => s + Number(t.amount ?? 0), 0);
-        const expTotal = expRes.data.reduce((s: number, t: any) => s + Number(t.amount ?? 0), 0);
-        setTotalIncome(incTotal);
-        setTotalExpenses(expTotal);
+        setTotalIncome(totalsRes.totalIncome);
+        setTotalExpenses(totalsRes.totalExpenses);
         setAvailableFunds(Number(fundsRes) || 0);
 
         // If finance user, show a larger recent list; otherwise show default recent set
@@ -162,28 +159,7 @@ export default function FinanceDashboardPage() {
         setPendingLoanApprovals(pendingLoansRes.count);
         setApprovedLoanCount(approvedLoansRes.count);
         setDashboardStats(statsRes);
-
-        // Build chart data by grouping income/expense by month
-        const monthOrder: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
-        const months: Record<string, { income: number; expenses: number; sortKey: string }> = {};
-        for (const t of incRes.data) {
-          const d = new Date(t.date);
-          const m = d.toLocaleString("default", { month: "short" });
-          const y = d.getFullYear();
-          const key = `${y}-${m}`;
-          if (!months[key]) months[key] = { income: 0, expenses: 0, sortKey: `${y}-${String(monthOrder[m] ?? 0).padStart(2, "0")}` };
-          months[key].income += Number(t.amount ?? 0);
-        }
-        for (const t of expRes.data) {
-          const d = new Date(t.date);
-          const m = d.toLocaleString("default", { month: "short" });
-          const y = d.getFullYear();
-          const key = `${y}-${m}`;
-          if (!months[key]) months[key] = { income: 0, expenses: 0, sortKey: `${y}-${String(monthOrder[m] ?? 0).padStart(2, "0")}` };
-          months[key].expenses += Number(t.amount ?? 0);
-        }
-        const sortedEntries = Object.entries(months).sort((a, b) => a[1].sortKey.localeCompare(b[1].sortKey));
-        setChartData(sortedEntries.map(([key, v]) => ({ month: key.split("-")[1], income: v.income, expenses: v.expenses, profit: v.income - v.expenses })));
+        setChartData(monthlyRes);
       } catch (e) {
         console.error(e);
       }

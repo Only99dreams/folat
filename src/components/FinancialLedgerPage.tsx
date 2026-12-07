@@ -13,7 +13,7 @@ import {
   CalendarDays,
   Loader2,
 } from "lucide-react";
-import { fetchFinanceTransactions, fetchBranches } from "../lib/db";
+import { fetchFinanceTransactions, fetchBranches, fetchFinanceTotals } from "../lib/db";
 import { useAuth } from "../auth/useAuth";
 import { supabase } from "../lib/supabase";
 import ExportMenu from "./ExportMenu";
@@ -85,13 +85,9 @@ export default function FinancialLedgerPage() {
   useEffect(() => {
     (async () => {
       try {
-        const userObj = user ? { id: user.id, role: user.role, branch: user.branch } : undefined;
-        const [inc, exp] = await Promise.all([
-          fetchFinanceTransactions({ type: "income", pageSize: 10000, user: userObj }),
-          fetchFinanceTransactions({ type: "expense", pageSize: 10000, user: userObj }),
-        ]);
-        setTotalIncome(inc.data.reduce((s: number, t: any) => s + Number(t.amount ?? 0), 0));
-        setTotalExpenses(exp.data.reduce((s: number, t: any) => s + Number(t.amount ?? 0), 0));
+        const totals = await fetchFinanceTotals();
+        setTotalIncome(totals.totalIncome);
+        setTotalExpenses(totals.totalExpenses);
       } catch {}
     })();
   }, []);

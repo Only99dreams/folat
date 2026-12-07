@@ -26,7 +26,10 @@ export default function RecordDepositPage() {
   /* ── Deposit Details ── */
   const [amount, setAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("bank_transfer");
-  const [txnDate, setTxnDate] = useState(new Date().toISOString().split("T")[0]);
+  const [txnDate, setTxnDate] = useState(() => {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  });
   const [refNumber, setRefNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -78,6 +81,7 @@ export default function RecordDepositPage() {
         notes,
         recorded_by: user!.id,
         branch_id: selectedMember.branch_id ?? undefined,
+        transaction_date: txnDate,
       });
       navigate("/savings");
     } catch (err: any) {

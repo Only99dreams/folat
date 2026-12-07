@@ -356,7 +356,9 @@ export default function CooperativeLoanRequestPage() {
         guarantor2_name: guarantor2Name,
         guarantor2_phone: guarantor2Phone,
         guarantor2_status: guarantor2Name ? "pending" : "",
-        guarantor2_approval_status: guarantor2Name ? "pending" : "",
+        // DB check constraint only permits pending/approved/rejected. Leave NULL
+        // (rather than "") when no second guarantor was provided.
+        guarantor2_approval_status: guarantor2Name ? "pending" : null,
         monthly_repayment_amount: monthlySalaryDeductionType === "calculated" ? monthlyRepayment : (parseFloat(customMonthlyDeduction) || monthlyRepayment),
       });
 
@@ -395,7 +397,13 @@ export default function CooperativeLoanRequestPage() {
 
       navigate("/loans");
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Failed to submit loan request");
+      const message =
+        e instanceof Error
+          ? e.message
+          : e && typeof e === "object" && "message" in e
+            ? String((e as { message?: unknown }).message)
+            : "";
+      setError(message || "Failed to submit loan request");
     }
     setSubmitting(false);
   };

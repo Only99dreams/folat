@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Search,
   Plus,
@@ -26,7 +26,9 @@ export default function MessagesPage() {
   const [inboxTotal, setInboxTotal] = useState(0);
   const [sentTotal, setSentTotal] = useState(0);
 
-  const loadMessages = async () => {
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadMessages = useCallback(async () => {
     if (!user?.id) return;
     setLoading(true);
     try {
@@ -34,9 +36,9 @@ export default function MessagesPage() {
       setMsgs(data);
     } catch {}
     setLoading(false);
-  };
+  }, [user, activeFolder]);
 
-  const loadStats = async () => {
+  const loadStats = useCallback(async () => {
     if (!user?.id) return;
     try {
       const [inbox, sent] = await Promise.all([
@@ -46,10 +48,26 @@ export default function MessagesPage() {
       setInboxTotal(inbox.length);
       setSentTotal(sent.length);
     } catch {}
-  };
+  }, [user]);
 
-  useEffect(() => { loadMessages(); }, [user?.id, activeFolder]);
-  useEffect(() => { loadStats(); }, [user?.id]);
+  // Several message events can arrive together (sender + recipient copies).
+  // Collapse them into one reload instead of firing 3 queries per event.
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => {
+      loadMessages();
+      loadStats();
+    }, 400);
+  }, [loadMessages, loadStats]);
+
+  useEffect(() => {
+    const timer = setTimeout(loadMessages, 0);
+    return () => clearTimeout(timer);
+  }, [loadMessages]);
+  useEffect(() => {
+    const timer = setTimeout(loadStats, 0);
+    return () => clearTimeout(timer);
+  }, [loadStats]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -65,8 +83,7 @@ export default function MessagesPage() {
           filter: `recipient_id=eq.${user.id}`,
         },
         () => {
-          loadMessages();
-          loadStats();
+          scheduleRefresh();
         }
       )
       .on(
@@ -78,16 +95,16 @@ export default function MessagesPage() {
           filter: `sender_id=eq.${user.id}`,
         },
         () => {
-          loadMessages();
-          loadStats();
+          scheduleRefresh();
         }
       )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
-  }, [user?.id, activeFolder]);
+  }, [scheduleRefresh, user]);
 
   const openCompose = () => {
     if (profiles.length === 0) {

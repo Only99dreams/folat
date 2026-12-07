@@ -60,7 +60,7 @@ CREATE POLICY "Super admin and branch managers can update branches" ON public.br
 CREATE TABLE IF NOT EXISTS public.branch_assignments (
   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
   branch_id uuid NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
-  staff_id uuid NOT NULL REFERENCES public.staff(id) ON DELETE CASCADE,
+  staff_id uuid NOT NULL,
   assignment_type text NOT NULL CHECK (assignment_type IN ('branch_manager','secretary','officer')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS public.loan_applications (
   guarantor1_status text DEFAULT '',
   guarantor1_phone text DEFAULT '',
   guarantor1_email text DEFAULT '',
-  guarantor1_staff_id uuid REFERENCES public.staff(id),
+  guarantor1_staff_id uuid,
   guarantor1_eligibility text DEFAULT 'not_eligible',
   guarantor1_approval_status text DEFAULT 'pending',
   guarantor1_approval_note text DEFAULT '',
@@ -294,7 +294,7 @@ CREATE TABLE IF NOT EXISTS public.loan_applications (
   guarantor2_status text DEFAULT '',
   guarantor2_phone text DEFAULT '',
   guarantor2_email text DEFAULT '',
-  guarantor2_staff_id uuid REFERENCES public.staff(id),
+  guarantor2_staff_id uuid,
   guarantor2_eligibility text DEFAULT 'not_eligible',
   guarantor2_approval_status text DEFAULT 'pending',
   guarantor2_approval_note text DEFAULT '',
@@ -524,6 +524,50 @@ CREATE POLICY "Authenticated users can insert staff" ON public.staff
 DROP POLICY IF EXISTS "Authenticated users can update staff" ON public.staff;
 CREATE POLICY "Authenticated users can update staff" ON public.staff
   FOR UPDATE USING (auth.role() = 'authenticated');
+
+-- FKs to public.staff are added here, after the staff table exists.
+-- This lets the whole file run on a brand-new project.
+DO $staff_fk$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'branch_assignments' AND column_name = 'staff_id'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'branch_assignments_staff_id_fkey'
+      AND conrelid = 'public.branch_assignments'::regclass
+  ) THEN
+    ALTER TABLE public.branch_assignments
+      ADD CONSTRAINT branch_assignments_staff_id_fkey
+      FOREIGN KEY (staff_id) REFERENCES public.staff(id) ON DELETE CASCADE;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'loan_applications' AND column_name = 'guarantor1_staff_id'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'loan_applications_guarantor1_staff_id_fkey'
+      AND conrelid = 'public.loan_applications'::regclass
+  ) THEN
+    ALTER TABLE public.loan_applications
+      ADD CONSTRAINT loan_applications_guarantor1_staff_id_fkey
+      FOREIGN KEY (guarantor1_staff_id) REFERENCES public.staff(id);
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'loan_applications' AND column_name = 'guarantor2_staff_id'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'loan_applications_guarantor2_staff_id_fkey'
+      AND conrelid = 'public.loan_applications'::regclass
+  ) THEN
+    ALTER TABLE public.loan_applications
+      ADD CONSTRAINT loan_applications_guarantor2_staff_id_fkey
+      FOREIGN KEY (guarantor2_staff_id) REFERENCES public.staff(id);
+  END IF;
+END $staff_fk$;
 
 -- ────────────────────────────────────────────
 -- SALARY DEDUCTIONS (savings + loan repayments)

@@ -23,10 +23,21 @@ export async function initiatePasswordReset(email: string): Promise<{
 
     if (error) {
       console.error("Password reset error:", error);
-      return {
-        success: false,
-        error: error.message || "Failed to initiate password reset",
-      };
+
+      // supabase-js only says "Edge Function returned a non-2xx status code".
+      // The real message is in the response body attached to error.context.
+      let detail = error.message || "Failed to initiate password reset";
+      const context = (error as { context?: Response }).context;
+      if (context) {
+        try {
+          const body = (await context.json()) as { error?: string; message?: string };
+          detail = body.error || body.message || JSON.stringify(body);
+        } catch {
+          detail = `${context.status} ${context.statusText}`.trim() || detail;
+        }
+      }
+
+      return { success: false, error: detail };
     }
 
     return { success: true };

@@ -47,6 +47,10 @@ export default function StaffProfilePage() {
   /* ── Savings modal state ── */
   const [savingsModalOpen, setSavingsModalOpen] = useState(false);
   const [savingsMonths, setSavingsMonths] = useState<number>(1);
+  const [savingsStartMonth, setSavingsStartMonth] = useState(() => {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+  });
   const [savingsAmount, setSavingsAmount] = useState<number>(0);
   const [savingsNotes, setSavingsNotes] = useState("");
   const [savingsLoading, setSavingsLoading] = useState(false);
@@ -88,7 +92,7 @@ export default function StaffProfilePage() {
       phone: source.phone ?? "",
       email: source.email ?? "",
       address: source.address ?? "",
-      branch_id: source.branch_id ?? "",
+      branch_id: source.branch_id ?? null,
       job_role: source.job_role ?? "",
       department: source.department ?? "",
       date_joined: source.date_joined ?? "",
@@ -132,6 +136,7 @@ export default function StaffProfilePage() {
         member_id: member.id,
         amount_per_month: savingsAmount,
         months: savingsMonths,
+        start_month: `${savingsStartMonth}-01`,
         notes: savingsNotes || "Manual savings by admin",
         recorded_by: user?.id || "",
         branch_id: staff.branch_id || undefined,
@@ -590,6 +595,17 @@ export default function StaffProfilePage() {
               </div>
 
               <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">First Savings Month *</label>
+                <input
+                  type="month"
+                  value={savingsStartMonth}
+                  onChange={(e) => setSavingsStartMonth(e.target.value)}
+                  className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                  required
+                />
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-gray-500 mb-1">Amount Per Month (₦) *</label>
                 <input
                   type="number"
@@ -628,7 +644,7 @@ export default function StaffProfilePage() {
               </button>
               <button
                 onClick={handleRecordSavings}
-                disabled={savingsLoading || savingsAmount <= 0 || savingsMonths < 1}
+                disabled={savingsLoading || savingsAmount <= 0 || savingsMonths < 1 || !savingsStartMonth}
                 className="flex items-center gap-2 px-5 py-2.5 bg-green-600 text-white rounded-xl text-sm font-semibold hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {savingsLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <PiggyBank className="w-4 h-4" />}
@@ -709,7 +725,7 @@ export default function StaffProfilePage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-gray-500 mb-1">Branch</label>
-                  <select value={editForm.branch_id} onChange={e => setEditForm(f => ({ ...f, branch_id: e.target.value }))} className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-green-500">
+                  <select value={editForm.branch_id ?? ""} onChange={e => setEditForm(f => ({ ...f, branch_id: e.target.value || null }))} className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-green-500">
                     <option value="">Select Branch</option>
                     {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>

@@ -37,6 +37,7 @@ export default function DashboardLayout() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const notifBtnRef = useRef<HTMLDivElement>(null);
   const notifDropdownRef = useRef<HTMLDivElement>(null);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadNotifications = useCallback(async () => {
     if (!user?.id) return;
@@ -54,17 +55,30 @@ export default function DashboardLayout() {
     }
   }, [user]);
 
-  // Poll every 30 seconds
+  // Coalesce bursts of realtime events into a single refresh.
+  const scheduleNotificationsRefresh = useCallback(() => {
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => loadNotifications(), 500);
+  }, [loadNotifications]);
+
+  // Polling is only a fallback for dropped realtime events. Keep it slow and
+  // skip it entirely while the tab is hidden to avoid constant DB reads.
   useEffect(() => {
-    const initialLoad = setTimeout(() => {
-      loadNotifications();
-    }, 0);
-    const interval = setInterval(loadNotifications, 30000);
+    const initialLoad = setTimeout(loadNotifications, 0);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") loadNotifications();
+    }, 300000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") scheduleNotificationsRefresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearTimeout(initialLoad);
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
-  }, [loadNotifications]);
+  }, [loadNotifications, scheduleNotificationsRefresh]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -80,7 +94,7 @@ export default function DashboardLayout() {
           filter: `user_id=eq.${user.id}`,
         },
         () => {
-          loadNotifications();
+          scheduleNotificationsRefresh();
         }
       )
       .subscribe();
@@ -96,7 +110,7 @@ export default function DashboardLayout() {
           filter: `recipient_id=eq.${user.id}`,
         },
         () => {
-          loadNotifications();
+          scheduleNotificationsRefresh();
         }
       )
       .subscribe();
@@ -105,7 +119,7 @@ export default function DashboardLayout() {
       supabase.removeChannel(notificationsChannel);
       supabase.removeChannel(messagesChannel);
     };
-  }, [loadNotifications, user?.id]);
+  }, [scheduleNotificationsRefresh, user]);
 
   // Close dropdown on outside click (checks both button and dropdown)
   useEffect(() => {

@@ -173,6 +173,7 @@ export default function BulkDepositUploadPage() {
           payment_method: "bank_transfer",
           notes: `Bulk upload deposit – ${row.date}`,
           recorded_by: profile?.id ?? "",
+          transaction_date: row.date,
         });
         success++;
       } catch (err) {
